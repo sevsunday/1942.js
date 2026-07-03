@@ -1,22 +1,34 @@
+import Phaser from 'phaser';
+import '../styles.css';
+import { GameConfig } from './config/gameConfig.js';
+import { SettingsManager } from './utils/SettingsManager.js';
+import { HighScoreManager } from './utils/HighScoreManager.js';
+import { BootScene } from './scenes/BootScene.js';
+import { PreloadScene } from './scenes/PreloadScene.js';
+import { MenuScene } from './scenes/MenuScene.js';
+import { GameScene } from './scenes/GameScene.js';
+import { UIScene } from './scenes/UIScene.js';
+
 const config = {
-    type: Phaser.AUTO, // Automatically uses WebGL if available, falls back to Canvas
-    width: 600,       // Vertical slice, classic arcade ratio
-    height: 800,
-    parent: 'game-container', // Attaches to the div in index.html
-    pixelArt: false,      // We want high-res, smooth graphics, not retro chunky pixels
+    type: Phaser.AUTO,
+    width: GameConfig.width,
+    height: GameConfig.height,
+    parent: 'game-container',
+    pixelArt: false,
     physics: {
         default: 'arcade',
         arcade: {
-            debug: false, // Turn off collision boxes for production
-            gravity: { y: 0 } // Top down shooter, no gravity
+            debug: false,
+            gravity: { y: 0 }
         }
     },
     scale: {
-        mode: Phaser.Scale.FIT, // Scale up to fill the screen
+        mode: Phaser.Scale.FIT,
         autoCenter: Phaser.Scale.CENTER_BOTH
     },
-    scene: [BootScene, MenuScene, GameScene] // The scenes to load, in order
+    scene: [BootScene, PreloadScene, MenuScene, GameScene, UIScene]
 };
 
-// Start the game
-const game = new Phaser.Game(config);
+new Phaser.Game(config);
+
+export { GameConfig, SettingsManager, HighScoreManager };

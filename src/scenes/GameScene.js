@@ -1,306 +1,419 @@
-class GameScene extends Phaser.Scene {
+import { GameConfig } from '../config/gameConfig.js';
+import { SettingsManager } from '../utils/SettingsManager.js';
+import { HighScoreManager } from '../utils/HighScoreManager.js';
+import { Player } from '../entities/Player.js';
+import { Enemy } from '../entities/Enemy.js';
+import { Boss } from '../entities/Boss.js';
+import { BulletManager } from '../entities/Bullet.js';
+import { PowerUp } from '../entities/PowerUp.js';
+import { GroundTarget } from '../entities/GroundTarget.js';
+import { EnergySystem } from '../systems/EnergySystem.js';
+import { EffectsManager } from '../systems/EffectsManager.js';
+import { CollisionManager } from '../systems/CollisionManager.js';
+import { Spawner } from '../systems/Spawner.js';
+import { StageManager } from '../systems/StageManager.js';
+import { TouchControls } from '../systems/TouchControls.js';
+
+export class GameScene extends Phaser.Scene {
     constructor() {
         super({ key: 'GameScene' });
     }
 
-    preload() {
-        // We will generate simple graphics here so we don't need external files yet.
+    init(data) {
+        this.startStageIndex = data.stageIndex || 0;
     }
 
     create() {
-        // 1. Background (simple scrolling ocean)
-        const bgGraphics = this.make.graphics({ x: 0, y: 0, add: false });
-        bgGraphics.fillStyle(0x0066cc, 1);
-        bgGraphics.fillRect(0, 0, 64, 64);
-        bgGraphics.generateTexture('ocean', 64, 64);
+        this.score = 0;
+        this.gameOver = false;
+        this.isPaused = false;
+        this.transitioning = false;
 
-        this.ocean = this.add.tileSprite(0, 0, this.cameras.main.width, this.cameras.main.height, 'ocean');
-        this.ocean.setOrigin(0, 0);
+        this.uiScene = this.scene.get('UIScene');
+        if (!this.uiScene) {
+            this.scene.launch('UIScene', { gameScene: this });
+            this.uiScene = this.scene.get('UIScene');
+        } else {
+            this.uiScene.gameScene = this;
+            this.uiScene.clearGameOver();
+            this.uiScene.hidePause();
+        }
 
-        // 2. Player
-        const playerGraphics = this.make.graphics({ x: 0, y: 0, add: false });
-        playerGraphics.fillStyle(0xdddddd, 1);
-        playerGraphics.fillTriangle(16, 0, 32, 32, 0, 32);
-        playerGraphics.generateTexture('playerShip', 32, 32);
+        this.createBackground();
+        this.createPlayer();
+        this.createGroups();
+        this.createSystems();
+        this.setupInput();
+        this.setupAudio();
+    }
 
-        this.player = this.physics.add.sprite(
-            this.cameras.main.width / 2,
-            this.cameras.main.height - 100,
-            'playerShip'
+    createBackground() {
+        const { width, height } = this.cameras.main;
+
+        this.ocean = this.add.tileSprite(0, 0, width, height, 'ocean');
+        this.ocean.setOrigin(0, 0).setDepth(0);
+
+        this.clouds = this.add.tileSprite(0, 0, width, height, 'clouds');
+        this.clouds.setOrigin(0, 0).setDepth(1);
+
+        this.land = this.add.tileSprite(0, -height, width, height, 'land');
+        this.land.setOrigin(0, 0).setDepth(2);
+        this.landVisible = false;
+    }
+
+    createPlayer() {
+        const { width, height } = this.cameras.main;
+        this.player = new Player(this, width / 2, height - 100);
+    }
+
+    createGroups() {
+        this.enemies = this.physics.add.group();
+        this.powerUps = this.physics.add.group();
+        this.groundTargets = this.physics.add.group();
+        this.bulletManager = new BulletManager(this);
+    }
+
+    createSystems() {
+        this.effects = new EffectsManager(this);
+        this.spawner = new Spawner(this, this.enemies);
+        this.stageManager = new StageManager(this, this.spawner);
+        this.collisionManager = new CollisionManager(this);
+
+        this.energySystem = new EnergySystem(
+            this,
+            this.player,
+            (energy) => { if (this.uiScene) this.uiScene.updateEnergy(energy); },
+            () => this.onEnergyDepleted()
         );
-        this.player.setCollideWorldBounds(true);
 
-        // Player Stats & State
-        this.playerSpeed = 300;
-        this.energy = 100;
-        this.isRolling = false;
+        this.collisionManager.setup(
+            this.player,
+            this.bulletManager,
+            this.enemies,
+            this.powerUps,
+            this.groundTargets
+        );
 
-        // Set up input
+        this.touchControls = new TouchControls(
+            this,
+            (vec) => this.applyTouchMove(vec),
+            () => this.tryFire(),
+            () => this.tryRoll()
+        );
+
+        this.stageManager.loadData().then(() => {
+            this.startStage(this.startStageIndex);
+        });
+
+        this.groundTargetTimer = this.time.addEvent({
+            delay: GameConfig.groundTarget.spawnInterval,
+            callback: () => this.spawnGroundTarget(),
+            callbackScope: this,
+            loop: true
+        });
+    }
+
+    setupInput() {
         this.cursors = this.input.keyboard.createCursorKeys();
         this.wasd = {
             up: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.W),
             down: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S),
             left: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.A),
-            right: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D),
+            right: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D)
         };
         this.spacebar = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
         this.shiftKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT);
+        this.escKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
+        this.cKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.C);
 
-        // 3. Bullets
-        const bulletGraphics = this.make.graphics({ x: 0, y: 0, add: false });
-        bulletGraphics.fillStyle(0xffff00, 1);
-        bulletGraphics.fillRect(0, 0, 4, 16);
-        bulletGraphics.generateTexture('bullet', 4, 16);
-
-        this.playerBullets = this.physics.add.group();
-        this.lastFired = 0; // cooldown timer
-
-        // Enemy Bullets
-        const enemyBulletGraphics = this.make.graphics({ x: 0, y: 0, add: false });
-        enemyBulletGraphics.fillStyle(0xffa500, 1); // Orange bullets
-        enemyBulletGraphics.fillCircle(4, 4, 4);
-        enemyBulletGraphics.generateTexture('enemyBullet', 8, 8);
-
-        this.enemyBullets = this.physics.add.group();
-
-        // 4. Enemies
-        // Standard Enemy (Red Diamond)
-        const enemyGraphics = this.make.graphics({ x: 0, y: 0, add: false });
-        enemyGraphics.fillStyle(0xff0000, 1);
-        enemyGraphics.fillTriangle(16, 0, 32, 16, 16, 32);
-        enemyGraphics.fillTriangle(16, 0, 16, 32, 0, 16);
-        enemyGraphics.generateTexture('enemyShip', 32, 32);
-
-        // Shooter Enemy (Orange Diamond)
-        const shooterGraphics = this.make.graphics({ x: 0, y: 0, add: false });
-        shooterGraphics.fillStyle(0xff8c00, 1);
-        shooterGraphics.fillTriangle(16, 0, 32, 16, 16, 32);
-        shooterGraphics.fillTriangle(16, 0, 16, 32, 0, 16);
-        shooterGraphics.generateTexture('shooterShip', 32, 32);
-
-        // Sine Enemy (Green Diamond)
-        const sineGraphics = this.make.graphics({ x: 0, y: 0, add: false });
-        sineGraphics.fillStyle(0x00ff00, 1);
-        sineGraphics.fillTriangle(16, 0, 32, 16, 16, 32);
-        sineGraphics.fillTriangle(16, 0, 16, 32, 0, 16);
-        sineGraphics.generateTexture('sineShip', 32, 32);
-
-        this.enemies = this.physics.add.group();
-
-        // Spawn enemies on a timer
-        this.time.addEvent({
-            delay: 1500,
-            callback: this.spawnEnemyWave,
-            callbackScope: this,
-            loop: true
+        this.input.keyboard.on('keydown-ESC', () => this.togglePause());
+        this.input.keyboard.on('keydown-M', () => {
+            if (this.gameOver) {
+                this.returnToMenu();
+            } else {
+                this.toggleMute();
+            }
         });
+        this.input.keyboard.on('keydown-C', () => this.tryContinue());
 
-        // Energy depletes over time
-        this.time.addEvent({
-            delay: 1000,
-            callback: () => {
-                if (!this.gameOver) this.consumeEnergy(1);
-            },
-            callbackScope: this,
-            loop: true
+        this.input.on('pointerdown', () => {
+            if (this.gameOver) this.restartGame();
         });
-
-        // 5. Collisions
-        this.physics.add.overlap(this.playerBullets, this.enemies, this.hitEnemy, null, this);
-        // Player overlapping enemies or enemy bullets
-        this.physics.add.overlap(this.player, this.enemies, this.hitPlayer, null, this);
-        this.physics.add.overlap(this.player, this.enemyBullets, this.hitPlayer, null, this);
-
-        // 6. UI
-        this.score = 0;
-        this.scoreText = this.add.text(16, 16, 'SCORE: 0', {
-            fontSize: '24px', fill: '#ffffff', fontStyle: 'bold'
-        });
-
-        this.energyText = this.add.text(16, 50, 'ENERGY: 100', {
-            fontSize: '24px', fill: '#00ff00', fontStyle: 'bold'
-        });
-
-        this.gameOver = false;
     }
 
-    spawnEnemyWave() {
+    setupAudio() {
+        if (!SettingsManager.isMuted()) {
+            this.bgm = this.sound.play('bgm', { loop: true, volume: 0.2 });
+        }
+    }
+
+    playSound(key) {
+        if (!SettingsManager.isMuted()) {
+            this.sound.play(key, { volume: 0.5 });
+        }
+    }
+
+    toggleMute() {
+        const muted = SettingsManager.toggleMuted();
+        if (muted) {
+            this.sound.stopAll();
+        } else {
+            this.bgm = this.sound.play('bgm', { loop: true, volume: 0.2 });
+        }
+        return muted;
+    }
+
+    startStage(index) {
+        this.stageManager.startStage(index);
+        const stage = this.stageManager.currentStage;
+        if (stage) {
+            if (this.uiScene) {
+                this.uiScene.updateStage(stage.id, stage.name);
+                this.uiScene.updateScore(this.score);
+                this.uiScene.updateLives(this.player.lives);
+                this.uiScene.updateEnergy(this.player.energy);
+                this.uiScene.updateWeapon(this.player.weaponType);
+            }
+            this.landVisible = stage.groundTargets;
+        }
+    }
+
+    spawnGroundTarget() {
+        if (this.gameOver || this.transitioning) return;
+        if (!this.stageManager.currentStage?.groundTargets) return;
+
+        const x = Phaser.Math.Between(60, this.cameras.main.width - 60);
+        GroundTarget.create(this, this.groundTargets, x);
+
+        if (!this.landVisible) {
+            this.landVisible = true;
+            this.land.y = -this.cameras.main.height;
+        }
+    }
+
+    applyTouchMove(vec) {
+        if (this.gameOver || this.isPaused) return;
+        this.player.sprite.setVelocity(
+            vec.x * this.player.speed,
+            vec.y * this.player.speed
+        );
+    }
+
+    tryFire() {
+        if (this.gameOver || this.isPaused) return;
+        if (this.bulletManager.firePlayer(this.player)) {
+            this.playSound('shoot');
+        }
+    }
+
+    tryRoll() {
+        if (this.gameOver || this.isPaused) return;
+        if (this.player.triggerRoll()) {
+            this.playSound('roll');
+            this.uiScene.updateEnergy(this.player.energy);
+        }
+    }
+
+    togglePause() {
         if (this.gameOver) return;
 
-        const roll = Phaser.Math.Between(1, 100);
-        const startX = Phaser.Math.Between(50, this.cameras.main.width - 50);
-
-        if (roll < 30) {
-            // Spawn Shooter
-            const enemy = this.enemies.create(startX, -50, 'shooterShip');
-            enemy.enemyType = 'shooter';
-            enemy.hasShot = false;
-            enemy.setVelocityY(100);
-        } else if (roll < 60) {
-            // Spawn Sine Wave
-            const enemy = this.enemies.create(startX, -50, 'sineShip');
-            enemy.enemyType = 'sine';
-            enemy.baseX = startX;
-            enemy.timeOffset = this.time.now;
-            enemy.setVelocityY(120);
+        this.isPaused = !this.isPaused;
+        if (this.isPaused) {
+            this.physics.pause();
+            this.uiScene.showPause();
         } else {
-            // Spawn Standard
-            const enemy = this.enemies.create(startX, -50, 'enemyShip');
-            enemy.enemyType = 'standard';
-            enemy.setVelocityY(180);
+            this.physics.resume();
+            this.uiScene.hidePause();
         }
     }
 
-    consumeEnergy(amount) {
-        this.energy = Math.max(0, this.energy - amount);
-        this.energyText.setText('ENERGY: ' + this.energy);
+    addScore(points) {
+        this.score += points;
+        this.uiScene.updateScore(this.score);
+    }
 
-        if (this.energy <= 20) {
-            this.energyText.setColor('#ff0000'); // Red when low
-        } else {
-            this.energyText.setColor('#00ff00');
+    onEnemyDestroyed(enemy) {
+        this.addScore(enemy.scoreValue);
+        this.effects.explosion(enemy.x, enemy.y);
+        this.playSound('explosion');
+
+        if (enemy.isBoss) {
+            this.stageManager.onBossDefeated();
         }
 
-        if (this.energy <= 0) {
+        PowerUp.maybeDrop(this, this.powerUps, enemy.x, enemy.y);
+        enemy.destroy();
+    }
+
+    onPlayerHit(hazard) {
+        if (this.player.isInvincible || this.player.isRolling) return;
+
+        hazard.destroy();
+        this.player.energy -= GameConfig.player.hitEnergyCost;
+        this.uiScene.updateEnergy(this.player.energy);
+        this.effects.hitFlash(this.player.sprite);
+        this.effects.screenShake(0.008, 80);
+        this.playSound('hit');
+        this.player.setInvincible(GameConfig.player.hitInvincibilityMs);
+
+        if (this.player.energy <= 0) {
+            this.onEnergyDepleted();
+        }
+    }
+
+    onPowerUpCollected(pickup) {
+        const type = pickup.pickupType;
+        pickup.destroy();
+        this.playSound('pickup');
+
+        if (type === 'weapon') {
+            this.player.upgradeWeapon();
+            this.uiScene.updateWeapon(this.player.weaponType);
+        } else {
+            this.energySystem.restore(GameConfig.energy.pickupAmount);
+        }
+    }
+
+    onEnergyDepleted() {
+        if (this.player.loseLife()) {
             this.triggerGameOver();
+        } else {
+            this.respawnPlayer();
         }
     }
 
-    triggerRoll() {
-        if (this.isRolling || this.energy < 15) return;
+    respawnPlayer() {
+        const { width, height } = this.cameras.main;
+        this.player.sprite.setPosition(width / 2, height - 100);
+        this.player.energy = GameConfig.player.startEnergy;
+        this.uiScene.updateEnergy(this.player.energy);
+        this.uiScene.updateLives(this.player.lives);
+        this.player.setInvincible(2000);
+        this.effects.screenShake(0.015, 150);
+    }
 
-        this.consumeEnergy(15);
-        this.isRolling = true;
-        this.player.setTint(0x00ffff); // Visual cue for invincibility
+    onStageComplete() {
+        if (this.transitioning) return;
+        this.transitioning = true;
+        this.effects.stageClearText();
+        this.uiScene.showStageClear();
 
-        // Create a flip/loop animation
-        this.tweens.add({
-            targets: this.player,
-            scaleX: 0,
-            scaleY: 0,
-            yoyo: true,
-            duration: 300,
-            onComplete: () => {
-                this.isRolling = false;
-                this.player.clearTint();
+        this.time.delayedCall(2500, () => {
+            if (this.stageManager.hasNextStage()) {
+                this.enemies.clear(true, true);
+                this.bulletManager.enemyBullets.clear(true, true);
+                this.stageManager.nextStage();
+                this.startStage(this.stageManager.currentStageIndex);
+                this.transitioning = false;
+            } else {
+                this.triggerVictory();
             }
         });
     }
 
-    hitEnemy(bullet, enemy) {
-        bullet.destroy();
-        enemy.destroy();
+    triggerVictory() {
+        this.transitioning = false;
+        const isNewHigh = HighScoreManager.saveScore(this.score);
+        if (isNewHigh) this.uiScene.updateHighScore(this.score);
 
-        this.score += 100;
-        this.scoreText.setText('SCORE: ' + this.score);
-    }
+        const { width, height } = this.cameras.main;
+        this.add.text(width / 2, height / 2, 'VICTORY!', {
+            fontSize: '64px', fill: '#ffff00', fontStyle: 'bold'
+        }).setOrigin(0.5).setDepth(200);
 
-    hitPlayer(player, hazard) {
-        if (this.isRolling) return; // Invincible!
-
-        // Destroy the hazard if it's a bullet or a standard enemy
-        hazard.destroy();
-
-        // Take damage
-        this.consumeEnergy(20);
-
-        // Visual flash
-        player.setTint(0xff0000);
-        this.time.delayedCall(100, () => {
-            if (!this.isRolling) player.clearTint();
+        this.time.delayedCall(3000, () => {
+            this.scene.stop('UIScene');
+            this.scene.start('MenuScene');
         });
     }
 
     triggerGameOver() {
         if (this.gameOver) return;
         this.gameOver = true;
-
         this.physics.pause();
-        this.player.setTint(0xff0000);
+        if (this.bgm) this.bgm.stop();
 
-        this.add.text(this.cameras.main.width / 2, this.cameras.main.height / 2, 'GAME OVER', {
-            fontSize: '64px', fill: '#ff0000', fontStyle: 'bold'
-        }).setOrigin(0.5);
+        const isNewHigh = HighScoreManager.saveScore(this.score);
+        this.uiScene.showGameOver(this.score, isNewHigh);
+        this.playSound('gameover');
+    }
 
-        this.add.text(this.cameras.main.width / 2, this.cameras.main.height / 2 + 60, 'Click to Restart', {
-            fontSize: '24px', fill: '#ffffff'
-        }).setOrigin(0.5);
+    tryContinue() {
+        if (!this.gameOver) return;
+        if (this.player.useContinue()) {
+            this.gameOver = false;
+            this.physics.resume();
+            this.uiScene.clearGameOver();
+            this.player.energy = GameConfig.player.startEnergy;
+            this.uiScene.updateEnergy(this.player.energy);
+            this.uiScene.updateLives(this.player.lives);
+            this.setupAudio();
+            this.respawnPlayer();
+        }
+    }
 
-        this.input.once('pointerdown', () => {
-            this.scene.restart();
-        });
+    restartGame() {
+        if (!this.gameOver) return;
+        this.scene.stop('UIScene');
+        this.scene.start('GameScene', { stageIndex: 0 });
+        this.scene.launch('UIScene', { gameScene: null });
+    }
+
+    returnToMenu() {
+        this.scene.stop('UIScene');
+        this.scene.start('MenuScene');
     }
 
     update(time, delta) {
-        if (this.gameOver) return;
+        if (this.gameOver || this.isPaused) return;
 
-        // 1. Scroll background
-        this.ocean.tilePositionY -= 2;
+        const scrollSpeed = this.stageManager.currentStage?.scrollSpeed || GameConfig.scroll.ocean;
+        this.ocean.tilePositionY -= scrollSpeed;
+        this.clouds.tilePositionY -= GameConfig.scroll.clouds;
 
-        // 2. Player Movement
-        this.player.setVelocity(0);
-
-        if (this.cursors.left.isDown || this.wasd.left.isDown) {
-            this.player.setVelocityX(-this.playerSpeed);
-        } else if (this.cursors.right.isDown || this.wasd.right.isDown) {
-            this.player.setVelocityX(this.playerSpeed);
+        if (this.landVisible) {
+            this.land.tilePositionY -= GameConfig.scroll.land;
+            if (this.land.tilePositionY > this.cameras.main.height) {
+                this.land.tilePositionY = -this.cameras.main.height;
+            }
         }
 
-        if (this.cursors.up.isDown || this.wasd.up.isDown) {
-            this.player.setVelocityY(-this.playerSpeed);
-        } else if (this.cursors.down.isDown || this.wasd.down.isDown) {
-            this.player.setVelocityY(this.playerSpeed);
+        if (!this.touchControls.enabled) {
+            this.player.sprite.setVelocity(0);
+            if (this.cursors.left.isDown || this.wasd.left.isDown) {
+                this.player.sprite.setVelocityX(-this.player.speed);
+            } else if (this.cursors.right.isDown || this.wasd.right.isDown) {
+                this.player.sprite.setVelocityX(this.player.speed);
+            }
+            if (this.cursors.up.isDown || this.wasd.up.isDown) {
+                this.player.sprite.setVelocityY(-this.player.speed);
+            } else if (this.cursors.down.isDown || this.wasd.down.isDown) {
+                this.player.sprite.setVelocityY(this.player.speed);
+            }
         }
 
-        // 3. Roll Mechanic
         if (Phaser.Input.Keyboard.JustDown(this.shiftKey)) {
-            this.triggerRoll();
+            this.tryRoll();
         }
 
-        // 4. Shooting
-        if (this.spacebar.isDown && time > this.lastFired) {
-            const bullet = this.playerBullets.create(this.player.x, this.player.y - 20, 'bullet');
-            bullet.setVelocityY(-500);
-            this.lastFired = time + 200; // cooldown
+        if (this.spacebar.isDown) {
+            this.tryFire();
         }
 
-        // 5. Update Enemies
+        this.touchControls.update();
+        this.energySystem.update(delta);
+        this.stageManager.update(delta);
+
         this.enemies.children.iterate((enemy) => {
-            if (!enemy) return;
-
-            // Sine Wave Logic
-            if (enemy.enemyType === 'sine') {
-                enemy.x = enemy.baseX + Math.sin((time - enemy.timeOffset) / 200) * 100;
-            }
-
-            // Shooter Logic
-            if (enemy.enemyType === 'shooter' && !enemy.hasShot) {
-                // If it reaches midway point, stop and shoot
-                if (enemy.y > this.cameras.main.height / 3) {
-                    enemy.setVelocityY(20); // Slow down a lot
-                    enemy.hasShot = true;
-
-                    // Fire bullet at player
-                    const bullet = this.enemyBullets.create(enemy.x, enemy.y, 'enemyBullet');
-                    this.physics.moveToObject(bullet, this.player, 250);
-                }
-            }
-
-            // Cleanup
-            if (enemy.y > this.cameras.main.height + 50) {
-                enemy.destroy();
+            if (enemy.isBoss) {
+                Boss.update(enemy, this, time);
+            } else {
+                Enemy.update(enemy, this, time);
             }
         });
 
-        // Cleanup offscreen bullets
-        this.playerBullets.children.iterate((bullet) => {
-            if (bullet && bullet.y < -50) bullet.destroy();
-        });
-
-        this.enemyBullets.children.iterate((bullet) => {
-            if (bullet && (bullet.y > this.cameras.main.height + 50 || bullet.x < -50 || bullet.x > this.cameras.main.width + 50)) {
-                bullet.destroy();
-            }
-        });
+        this.powerUps.children.iterate((pickup) => PowerUp.update(pickup, this));
+        this.groundTargets.children.iterate((target) => GroundTarget.update(target, this));
+        this.bulletManager.cleanup();
     }
 }

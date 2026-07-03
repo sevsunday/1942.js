@@ -1,0 +1,26 @@
+[
+  {
+    "id": 1,
+    "name": "Pacific Approach",
+    "wavesFile": "stage1",
+    "scrollSpeed": 2,
+    "hasBoss": false,
+    "groundTargets": true
+  },
+  {
+    "id": 2,
+    "name": "Island Assault",
+    "wavesFile": "stage2",
+    "scrollSpeed": 2.5,
+    "hasBoss": false,
+    "groundTargets": true
+  },
+  {
+    "id": 3,
+    "name": "Yamato Encounter",
+    "wavesFile": "stage3",
+    "scrollSpeed": 3,
+    "hasBoss": true,
+    "groundTargets": true
+  }
+]
