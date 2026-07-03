@@ -1,0 +1,34 @@
+{
+  "stage1": [
+    { "time": 0, "type": "standard", "x": 150, "count": 1 },
+    { "time": 1500, "type": "standard", "x": 450, "count": 1 },
+    { "time": 3000, "type": "sine", "x": 300, "count": 2, "spacing": 80 },
+    { "time": 5000, "type": "standard", "x": 100, "count": 3, "spacing": 60 },
+    { "time": 7000, "type": "shooter", "x": 300, "count": 1 },
+    { "time": 9000, "type": "sine", "x": 200, "count": 2, "spacing": 100 },
+    { "time": 11000, "type": "standard", "x": 300, "count": 4, "spacing": 50 },
+    { "time": 13000, "type": "shooter", "x": 150, "count": 2, "spacing": 120 },
+    { "time": 15000, "type": "standard", "x": 300, "count": 5, "spacing": 40 }
+  ],
+  "stage2": [
+    { "time": 0, "type": "shooter", "x": 300, "count": 1 },
+    { "time": 1000, "type": "standard", "x": 100, "count": 2, "spacing": 80 },
+    { "time": 2500, "type": "sine", "x": 400, "count": 3, "spacing": 60 },
+    { "time": 4000, "type": "shooter", "x": 200, "count": 2, "spacing": 100 },
+    { "time": 5500, "type": "standard", "x": 300, "count": 4, "spacing": 50 },
+    { "time": 7000, "type": "sine", "x": 150, "count": 2, "spacing": 120 },
+    { "time": 8500, "type": "shooter", "x": 450, "count": 2, "spacing": 80 },
+    { "time": 10000, "type": "standard", "x": 300, "count": 6, "spacing": 40 },
+    { "time": 12000, "type": "shooter", "x": 300, "count": 3, "spacing": 70 }
+  ],
+  "stage3": [
+    { "time": 0, "type": "standard", "x": 300, "count": 3, "spacing": 60 },
+    { "time": 2000, "type": "shooter", "x": 150, "count": 2, "spacing": 100 },
+    { "time": 4000, "type": "sine", "x": 400, "count": 3, "spacing": 70 },
+    { "time": 6000, "type": "shooter", "x": 300, "count": 3, "spacing": 80 },
+    { "time": 8000, "type": "standard", "x": 100, "count": 5, "spacing": 50 },
+    { "time": 10000, "type": "sine", "x": 300, "count": 4, "spacing": 60 },
+    { "time": 12000, "type": "shooter", "x": 200, "count": 4, "spacing": 60 },
+    { "time": 14000, "type": "standard", "x": 300, "count": 6, "spacing": 40 }
+  ]
+}

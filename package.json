@@ -1,0 +1,21 @@
+{
+  "name": "1942-js",
+  "version": "1.0.0",
+  "description": "1943: Modernized - A vertical-scrolling shoot-em-up inspired by Capcom's 1942/1943 arcade classics",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.1",
+    "vite": "^6.0.3",
+    "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "phaser": "^3.87.0"
+  }
+}
